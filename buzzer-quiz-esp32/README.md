@@ -84,11 +84,15 @@ Each player gets a **pod**: a Seeed XIAO ESP32-C3, a 100 mm arcade button with a
 ### Setting it up
 
 1. Upload `buzzer_wireless_hub/buzzer_wireless_hub.ino` to the ESP32-S3 (same board settings as below).
-2. Upload `buzzer_pod_c3/buzzer_pod_c3.ino` to each pod. Board: **XIAO_ESP32C3** (or **ESP32C3 Dev Module** for an ESP32-C3 Super Mini, with USB CDC On Boot enabled).
+2. Upload `buzzer_pod_c3/buzzer_pod_c3.ino` to each pod. Board: **XIAO_ESP32C3** (or **ESP32C3 Dev Module** for an ESP32-C3 Super Mini). Set **Tools > USB CDC On Boot: Enabled** for either board, or the pod prints nothing in the Serial Monitor. On a XIAO, fit the antenna.
 3. Fit the jumpers. At power-up each pod flashes its LED once per player number (1 = Red … 4 = Green) so you can check them.
 4. Switch on the main box, then the pods. A pod blinks slowly while it searches; once its LED is steady it has found the box. The web page shows **No signal** on any pod that isn't connected, and the Serial Monitor prints `Red pod connected` and so on.
 
-The pods find the box on any Wi-Fi channel, including when the box joins your home Wi-Fi. The box's own network uses channel `AP_CHANNEL` (1 by default). If two pods have the same jumpers, the box warns about it in the Serial Monitor. If an ESP32-C3 Super Mini keeps losing contact, set `lowTxPower = true` in the pod sketch.
+The pods find the box on any Wi-Fi channel, including when the box joins your home Wi-Fi. The box's own network uses channel `AP_CHANNEL` (1 by default). If two pods have the same jumpers, the box warns about it in the Serial Monitor. The pods run at reduced radio power (`lowTxPower = true`), because many ESP32-C3 boards can receive at full power but their transmissions fail.
+
+**Troubleshooting a pod.** The pod prints a status line every 2 s, for example `[Red] connected, channel 1, heard box 52 times, sent 9 ok / 0 failed`. While any pod is missing, the box prints `Radio: channel 1, pod messages received 0, ... online: Red=no ...` every 5 s.
+- **Pod LED lit steadily (all lights on at the start of a game) but the box never shows the pod connected:** the pod hears the box, but the box doesn't hear the pod. Keep `lowTxPower = true`, fit the XIAO's antenna, and check that the pod and the box run the same version of the sketches.
+- **Pod LED blinking once a second:** the pod can't hear the box. Make sure the box is switched on and showed `ESP-NOW ready` in its Serial Monitor.
 
 ## Setup
 

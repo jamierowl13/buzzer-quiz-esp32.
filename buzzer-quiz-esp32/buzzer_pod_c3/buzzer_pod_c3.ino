@@ -19,7 +19,9 @@
 
   Board: Seeed XIAO ESP32C3 (also works on an ESP32-C3 Super Mini – same GPIO numbers)
   Arduino IDE: board package "esp32" by Espressif, board "XIAO_ESP32C3"
-  (or "ESP32C3 Dev Module" for a Super Mini, with "USB CDC On Boot: Enabled").
+  (or "ESP32C3 Dev Module" for a Super Mini).
+  IMPORTANT: Tools > "USB CDC On Boot" must be "Enabled", or nothing appears
+  in the Serial Monitor. On the XIAO, screw the antenna onto its connector.
 
   Wiring (see docs/pod_schematic_18650.png)
     Function             XIAO pin   GPIO
@@ -45,9 +47,11 @@ const int idPin2    = 7;   // D5, jumper JP2
 // Set to 0..3 to force a player number and ignore the jumpers (-1 = use the jumpers)
 const int forcePlayer = -1;
 
-// Some ESP32-C3 Super Mini boards are unreliable at full radio power.
-// If a Super Mini keeps dropping out, set this to true.
-const bool lowTxPower = false;
+// Many ESP32-C3 boards (Super Minis especially, or a XIAO without its antenna) can
+// RECEIVE fine but their transmissions fail at full radio power: the pod's LED follows
+// the box but the box never hears the pod. Reduced power fixes this and still reaches
+// 20 m+ indoors. Set to false only if you need more range and the pod works at full power.
+const bool lowTxPower = true;
 
 const unsigned long debounceMs      = 30;   // button must be released this long before it can buzz again
 const unsigned long buzzRetryMs     = 25;   // resend a buzz this often until the box confirms it
@@ -55,6 +59,7 @@ const unsigned long buzzGiveUpMs    = 600;  // stop resending after this long
 const unsigned long helloEveryMs    = 1000; // "I'm here" message
 const unsigned long hubTimeoutMs    = 2000; // no message from the box for this long = lost
 const unsigned long channelDwellMs  = 350;  // while searching, listen this long on each channel
+const unsigned long statusEveryMs   = 2000; // status line in the Serial Monitor
 
 const char* colourNames[4] = {"Red", "Yellow", "Blue", "Green"};
 
@@ -85,6 +90,9 @@ const uint8_t broadcastAddr[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
 // ---------------- STATE ----------------
 uint8_t myPlayer = 0;
+volatile uint32_t hubMsgCount = 0; // messages heard from the box (for the status line)
+uint32_t sendOk = 0, sendFail = 0;
+uint32_t lastStatusMs = 0;
 uint8_t channel  = 1;
 
 // written by the radio callback, read by loop()
@@ -115,6 +123,7 @@ void handleHubMessage(const uint8_t *data, int len) {
   hubChannel   = m.channel;
   lastHubMsgMs = millis();
   hubSeen      = true;
+  hubMsgCount++;
 }
 
 // The receive callback's signature changed in version 3 of the ESP32 Arduino core
@@ -131,7 +140,8 @@ void sendToHub(uint8_t type) {
   m.type    = type;
   m.player  = myPlayer;
   m.seq     = buzzSeq;
-  esp_now_send(broadcastAddr, (const uint8_t *)&m, sizeof(m));
+  if (esp_now_send(broadcastAddr, (const uint8_t *)&m, sizeof(m)) == ESP_OK) sendOk++;
+  else sendFail++;
 }
 
 void setChannel(uint8_t ch) {
@@ -157,7 +167,8 @@ void startRadio() {
   peer.channel = 0;            // 0 = whatever channel the radio is on right now
   peer.ifidx   = WIFI_IF_STA;
   peer.encrypt = false;
-  esp_now_add_peer(&peer);
+  if (esp_now_add_peer(&peer) != ESP_OK) Serial.println("ERROR: could not add the broadcast peer");
+  Serial.printf("Radio power: %s\n", lowTxPower ? "reduced (8.5 dBm)" : "full");
 }
 
 // ---------------- SETUP / LOOP ----------------
@@ -178,7 +189,9 @@ void setup() {
   pinMode(buttonPin, INPUT_PULLUP);
 
   Serial.begin(115200);
-  delay(300);
+  // Give the Serial Monitor up to 3 s to connect so the start-up messages aren't lost
+  while (!Serial && millis() < 3000) delay(10);
+  delay(200);
   myPlayer = readPlayerId();
   Serial.printf("\nBuzzer pod: %s (Player %u)\n", colourNames[myPlayer], myPlayer + 1);
 
@@ -247,6 +260,14 @@ void loop() {
   if (connected && now - lastHelloMs >= helloEveryMs) {
     lastHelloMs = now;
     sendToHub(MSG_HELLO);
+  }
+
+  // --- status line, so you can see what the pod is doing ---
+  if (now - lastStatusMs >= statusEveryMs) {
+    lastStatusMs = now;
+    Serial.printf("[%s] %s, channel %u, heard box %lu times, sent %lu ok / %lu failed\n",
+                  colourNames[myPlayer], connected ? "connected" : "searching", channel,
+                  (unsigned long)hubMsgCount, (unsigned long)sendOk, (unsigned long)sendFail);
   }
 
   // --- LED: follow the box; slow blink while searching ---

@@ -138,6 +138,8 @@ struct BuzzEvent { uint8_t player; uint16_t seq; };
 QueueHandle_t buzzQueue;
 
 volatile uint32_t podLastSeen[numPlayers] = {0, 0, 0, 0}; // millis() of each pod's last message
+volatile uint32_t espNowRxGood = 0, espNowRxBad = 0;        // for the radio status line
+unsigned long lastRadioReportMs = 0;
 uint8_t  podMac[numPlayers][6];          // which pod is which (to warn about duplicate jumpers)
 bool     podMacKnown[numPlayers] = {false, false, false, false};
 volatile bool podDuplicate[numPlayers] = {false, false, false, false};
@@ -749,10 +751,11 @@ void loop() {
 // ---------------- WIRELESS PODS ----------------
 // Runs in the Wi-Fi task: only record what arrived, the game logic runs in loop()
 void handlePodMessage(const uint8_t *mac, const uint8_t *data, int len) {
-  if (len != (int)sizeof(PodMsg)) return;
+  if (len != (int)sizeof(PodMsg)) { espNowRxBad++; return; }
   PodMsg m;
   memcpy(&m, data, sizeof(m));
-  if (m.magic != BUZZ_MAGIC || m.version != BUZZ_VERSION || m.player >= numPlayers) return;
+  if (m.magic != BUZZ_MAGIC || m.version != BUZZ_VERSION || m.player >= numPlayers) { espNowRxBad++; return; }
+  espNowRxGood++;
 
   uint8_t p = m.player;
   podLastSeen[p] = millis();
@@ -825,6 +828,17 @@ void checkPodsOnline() {
       podDuplicate[i] = false;
       Serial.printf("WARNING: two pods are set to %s – check the player-ID jumpers\n", colourNames[i]);
     }
+  }
+
+  // Radio status every 5 s while any pod is missing, to help find connection problems
+  bool allOnline = true;
+  for (int i = 0; i < numPlayers; i++) if (!podOnline(i)) allOnline = false;
+  if (!allOnline && millis() - lastRadioReportMs >= 5000) {
+    lastRadioReportMs = millis();
+    Serial.printf("Radio: channel %u, pod messages received %lu, other ESP-NOW messages %lu, online:",
+                  radioChannel, (unsigned long)espNowRxGood, (unsigned long)espNowRxBad);
+    for (int i = 0; i < numPlayers; i++) Serial.printf(" %s=%s", colourNames[i], podOnline(i) ? "yes" : "no");
+    Serial.println();
   }
 }
 
